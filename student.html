@@ -229,13 +229,23 @@
         container.innerHTML = '<p>No courses found for the selected filters.</p>';
         return;
       }
-      // Only show the first matched course to avoid mixing subjects from other entries
-      const course = courses[0];
-      const idx = 0;
+      // Render all matched courses with all subjects visible
+      courses.forEach((course, idx) => {
         let courseDiv = document.createElement('div');
         courseDiv.className = 'course-box';
         courseDiv.innerHTML = `<h3>${course.branch} - Year ${course.year} - Semester ${course.semester}</h3>`;
-        course.outcomes.forEach((subjectCOs, sIdx) => {
+
+        // Ensure outcomes is array of subjects
+        let subjectsOutcomes = [];
+        if (Array.isArray(course.outcomes)) {
+          if (Array.isArray(course.outcomes[0])) {
+            subjectsOutcomes = course.outcomes;
+          } else if (course.outcomes.length === 5) {
+            subjectsOutcomes = [course.outcomes];
+          }
+        }
+
+        subjectsOutcomes.forEach((subjectCOs, sIdx) => {
           let subjectDiv = document.createElement('div');
           subjectDiv.className = 'subject';
           const subjectTitle = (Array.isArray(course.subjectNames) && course.subjectNames[sIdx]) ? course.subjectNames[sIdx] : `Subject ${sIdx + 1}`;
@@ -260,14 +270,13 @@
           });
           courseDiv.appendChild(subjectDiv);
         });
-        // Add a feedback submit button for each course
+
         let submitBtn = document.createElement('button');
         submitBtn.textContent = 'Submit Feedback';
-        submitBtn.onclick = function () {
-          submitFeedback(idx, course, courseDiv);
-        };
+        submitBtn.onclick = function () { submitFeedback(idx, course, courseDiv); };
         courseDiv.appendChild(submitBtn);
         container.appendChild(courseDiv);
+      });
       
     }
 
@@ -288,6 +297,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           courseId: course._id,
+          rollno: localStorage.getItem('rollno') || '',
           feedback: feedback
         })
       });
@@ -310,7 +320,7 @@
     }
 
     function fetchFilteredCourses() {
-      const branch = document.getElementById('branch').value.trim();
+      const branch = document.getElementById('branch').value.trim().toUpperCase();
       const year = Number(document.getElementById('year').value);
       const semester = Number(document.getElementById('semester').value);
       if (!branch || !year || !semester) {

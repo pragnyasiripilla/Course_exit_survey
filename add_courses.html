@@ -209,13 +209,23 @@
                     courseData.outcomes.push(subjectCOs);
                 }
                 // Send to backend
-                const res = await fetch('http://localhost:3000/api/courses', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(courseData)
-                });
-                if (res.ok) {
-                    window.location.href = 'thankyou_course.html';
+                console.log('Submitting courseData:', courseData);
+                try {
+                    const res = await fetch('http://localhost:3000/api/courses', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(courseData)
+                    });
+                    if (res.ok) {
+                        alert('You have successfully entered your course outcomes!');
+                        window.location.href = 'index1.html';
+                    } else {
+                        const text = await res.text().catch(()=> '');
+                        alert('Failed to save course. Status: ' + res.status + ' ' + res.statusText + '\n' + text);
+                    }
+                } catch (err) {
+                    console.error('Fetch error:', err);
+                    alert('Could not reach server. Make sure Node server is running on http://localhost:3000.');
                 }
             };
         }

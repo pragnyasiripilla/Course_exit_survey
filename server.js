@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
+const path = require('path');
 
 const app = express();
 app.use(cors());
@@ -10,7 +11,9 @@ app.use(express.json());
 mongoose.connect('mongodb://localhost:27017/course_exit_survey', {
     useNewUrlParser: true,
     useUnifiedTopology: true
-});
+})
+.then(() => console.log('MongoDB connected!'))
+.catch(err => console.error('MongoDB connection error:', err));
 
 // Define Course schema
 const courseSchema = new mongoose.Schema({
@@ -121,7 +124,33 @@ app.get('/api/feedback/summary', async (req, res) => {
     }
 });
 
+// Get all feedbacks for a course
+app.get('/api/feedbacks', async (req, res) => {
+    try {
+        const { courseId } = req.query;
+        if (!courseId) return res.status(400).json({ message: 'courseId required' });
+        const feedbacks = await Feedback.find({ courseId });
+        if (!feedbacks.length) {
+            return res.status(404).json({ message: 'No feedback data found for this course.' });
+        }
+        res.json(feedbacks);
+    } catch (err) {
+        res.status(500).json({ message: 'Error fetching feedbacks', error: err });
+    }
+});
+
+// Serve static files (HTML, CSS, JS, images)
+app.use(express.static(__dirname));
+
+// Serve index1.html at root URL
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'index1.html'));
+});
+
 app.listen(3000, () => console.log('Server running on http://localhost:3000'));
+
+// For debugging: find feedbacks by course ID (replace with actual course ID)
+// db.feedbacks.find({ courseId: ObjectId("YOUR_SELECTED_COURSE_ID") })
 
 
 

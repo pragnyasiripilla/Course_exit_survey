@@ -3,7 +3,6 @@
 <head>
   <title>View Student Feedback</title>
   <link href="https://fonts.googleapis.com/css?family=Montserrat:700,400&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body { margin:0; padding:0; background-image:url('Lendilogo.jpg'); background-size:cover; background-position:center; background-repeat:no-repeat; min-height:100vh; font-family:'Montserrat', Arial, sans-serif; color:white; position:relative; }
     .overlay { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:0; }
@@ -12,9 +11,9 @@
     .row { display:flex; gap:12px; flex-wrap:wrap; }
     input, select, button { padding:10px; border-radius:8px; border:none; }
     button { background:linear-gradient(90deg,#007bff 60%,#00c6ff 100%); color:#fff; cursor:pointer; font-weight:bold; }
-    table { width:100%; border-collapse:collapse; margin-top:12px; }
-    th, td { border-bottom:1px solid #555; padding:8px; text-align:left; }
-    .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:12px; border:1px solid #888; }
+    th, td { border:1px solid #888; padding:8px; text-align:left; }
+    .subject-title { text-align:center; font-weight:bold; font-size:1.2rem; color:#00c6ff; margin-top:6px; }
   </style>
 </head>
 <body>
@@ -27,17 +26,23 @@
         <input id="semester" placeholder="Semester" type="number" min="1" max="8" />
         <button id="load">Load Courses</button>
         <select id="courseSelect"></select>
+        <select id="subjectSelect"></select>
         <button id="export">Export CSV</button>
+        <button id="downloadExcel">Download as Excel</button>
       </div>
       <div id="meta" style="margin-top:10px;"></div>
+      <div id="subjectTitle" class="subject-title"></div>
       <div id="tableWrap"></div>
-      <div class="charts" id="charts"></div>
+      <div id="analysis"></div>
+      <div id="feedbackTable"></div>
     </div>
   </div>
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     let currentSummary = null;
     let currentCourse = null;
+    let currentRaw = null;
 
     async function loadCourses() {
       const params = new URLSearchParams();
@@ -62,7 +67,6 @@
       } else {
         $('meta').innerHTML = 'No courses found.';
         $('tableWrap').innerHTML = '';
-        $('charts').innerHTML = '';
       }
     }
 
@@ -71,66 +75,88 @@
       const data = await res.json();
       currentSummary = data;
       currentCourse = data.course;
+      await loadRaw(data.course._id);
       renderSummary(data);
     }
 
     function renderSummary(data) {
       const { course, totals, numResponses } = data;
       $('meta').innerHTML = `${course.branch} - Year ${course.year} - Sem ${course.semester} | Responses: ${numResponses}`;
-      // Table
-      let html = '<table><thead><tr><th>Subject</th><th>CO</th><th>Excellent</th><th>Good</th><th>Average</th></tr></thead><tbody>';
-      (course.outcomes || []).forEach((subjectCOs, sIdx) => {
-        subjectCOs.forEach((coText, coIdx) => {
-          const counts = (totals[sIdx] && totals[sIdx][coIdx]) || { Excellent:0, Good:0, Average:0 };
-          const subjectTitle = (course.subjectNames && course.subjectNames[sIdx]) || `Subject ${sIdx+1}`;
-          html += `<tr><td>${subjectTitle}</td><td>CO${coIdx+1}: ${coText}</td><td>${counts.Excellent}</td><td>${counts.Good}</td><td>${counts.Average}</td></tr>`;
-        });
-      });
-      html += '</tbody></table>';
-      $('tableWrap').innerHTML = html;
+      populateSubjectSelect(course);
+      renderStudentTable(course._id, Number($('subjectSelect').value || 0));
+    }
 
-      // Charts
-      $('charts').innerHTML = '';
+    function mapRatingToNumber(r) {
+      if (r === undefined || r === null) return '';
+      const v = String(r).trim().toLowerCase();
+      if (v === 'excellent') return 3;
+      if (v === 'good') return 2;
+      if (v === 'average') return 1;
+      return '';
+    }
+
+    async function loadRaw(courseId) {
+      const res = await fetch(`http://localhost:3000/api/feedback/raw?courseId=${courseId}`);
+      currentRaw = await res.json();
+    }
+
+    function populateSubjectSelect(course) {
+      const sel = $('subjectSelect');
+      sel.innerHTML = '';
       (course.outcomes || []).forEach((subjectCOs, sIdx) => {
-        const canvas = document.createElement('canvas');
-        $('charts').appendChild(canvas);
-        const labels = subjectCOs.map((_, i) => `CO${i+1}`);
-        const exc = subjectCOs.map((_, i) => totals[sIdx][i].Excellent);
-        const good = subjectCOs.map((_, i) => totals[sIdx][i].Good);
-        const avg = subjectCOs.map((_, i) => totals[sIdx][i].Average);
-        new Chart(canvas.getContext('2d'), {
-          type: 'bar',
-          data: {
-            labels,
-            datasets: [
-              { label: 'Excellent', data: exc, backgroundColor: 'rgba(0,200,83,0.7)' },
-              { label: 'Good', data: good, backgroundColor: 'rgba(33,150,243,0.7)' },
-              { label: 'Average', data: avg, backgroundColor: 'rgba(255,193,7,0.8)' }
-            ]
-          },
-          options: { responsive: true, plugins: { legend: { labels: { color: '#fff' } } }, scales: { x: { ticks: { color:'#fff' } }, y: { ticks: { color:'#fff' } } } }
-        });
+        const opt = document.createElement('option');
+        const subjectTitle = (course.subjectNames && course.subjectNames[sIdx]) || `Subject ${sIdx+1}`;
+        opt.value = String(sIdx);
+        opt.textContent = subjectTitle;
+        sel.appendChild(opt);
       });
     }
 
-    function exportCSV() {
-      if (!currentSummary) return;
-      const { course, totals } = currentSummary;
-      // Use 3,2,1 format where 3=Excellent, 2=Good, 1=Average
-      let rows = [['Subject','CO','3','2','1']];
-      (course.outcomes || []).forEach((subjectCOs, sIdx) => {
-        subjectCOs.forEach((coText, coIdx) => {
-          const subjectTitle = (course.subjectNames && course.subjectNames[sIdx]) || `Subject ${sIdx+1}`;
-          const counts = (totals[sIdx] && totals[sIdx][coIdx]) || { Excellent:0, Good:0, Average:0 };
-          rows.push([subjectTitle, `CO${coIdx+1}: ${coText}`, counts.Excellent, counts.Good, counts.Average]);
-        });
+    function renderStudentTable(courseId, subjectIndex) {
+      if (!currentRaw || !currentRaw.feedbacks) return;
+      const course = currentRaw.course || currentCourse;
+      const subjectTitle = (course && course.subjectNames && course.subjectNames[subjectIndex]) ? course.subjectNames[subjectIndex] : `Subject ${subjectIndex+1}`;
+      $('subjectTitle').innerText = subjectTitle;
+      let html = '<table><thead><tr><th>Roll No</th><th>CO1</th><th>CO2</th><th>CO3</th><th>CO4</th><th>CO5</th></tr></thead><tbody>';
+      currentRaw.feedbacks.forEach(fb => {
+        const row = (fb.feedback && fb.feedback[subjectIndex]) || [];
+        const c1 = mapRatingToNumber(row[0]);
+        const c2 = mapRatingToNumber(row[1]);
+        const c3 = mapRatingToNumber(row[2]);
+        const c4 = mapRatingToNumber(row[3]);
+        const c5 = mapRatingToNumber(row[4]);
+        html += `<tr><td>${fb.rollno || ''}</td><td>${c1}</td><td>${c2}</td><td>${c3}</td><td>${c4}</td><td>${c5}</td></tr>`;
       });
-      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      html += '</tbody></table>';
+      $('tableWrap').innerHTML = html;
+    }
+    $('export').addEventListener('click', exportCSV);
+    $('subjectSelect').addEventListener('change', (e) => renderStudentTable(currentCourse?._id, Number(e.target.value)));
+
+    function exportCSV() {
+      if (!currentSummary || !currentRaw) return;
+      const course = currentRaw.course || currentSummary.course;
+      const sIdx = Number($('subjectSelect').value || 0);
+      const subjectTitle = (course.subjectNames && course.subjectNames[sIdx]) || `Subject ${sIdx+1}`;
+      let rows = [[subjectTitle], ['Roll No','CO1','CO2','CO3','CO4','CO5']];
+      currentRaw.feedbacks.forEach(fb => {
+        const row = (fb.feedback && fb.feedback[sIdx]) || [];
+        rows.push([
+          fb.rollno || '',
+          mapRatingToNumber(row[0]),
+          mapRatingToNumber(row[1]),
+          mapRatingToNumber(row[2]),
+          mapRatingToNumber(row[3]),
+          mapRatingToNumber(row[4])
+        ]);
+      });
+      const csv = rows.map(r => r.join(',')).join('\n');
+      const bom = new Uint8Array([0xEF,0xBB,0xBF]);
+      const blob = new Blob([bom, csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'feedback_summary.csv';
+      a.download = 'feedback_analysis.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -141,9 +167,95 @@
     $('courseSelect').addEventListener('change', (e) => loadSummary(e.target.value));
     $('export').addEventListener('click', exportCSV);
 
-    // initial
-    loadCourses();
-  </script>
+    document.getElementById('downloadExcel').addEventListener('click', function() {rses();
+      const courseId = document.getElementById('courseSelect').value;ipt>
+      fetch(`/api/feedback/summary?courseId=${courseId}`)
+          .then(res => res.json())
+          .then(data => {
+               const { course, totals, numResponses } = data;
+            let rows = [];
+            course.subjectNames.forEach((subj, sIdx) => {
+                (course.outcomes[sIdx] || []).forEach((co, coIdx) => {
+                    const t = totals[sIdx][coIdx];
+                    rows.push({
+                        Subject: subj,
+                        CO: co,
+                        Excellent: t.Excellent,
+                        Good: t.Good,
+                        Average: t.Average,
+                        Responses: numResponses
+                    });
+                });
+            });
+            // Convert to worksheet and download
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Feedback Analysis");
+            XLSX.writeFile(wb, "feedback_analysis.xlsx");
+        });
+});
+
+
+async function fetchCourses() {
+    const res = await fetch('/api/courses');
+    const courses = await res.json();
+    const select = document.getElementById('courseSelect');
+    select.innerHTML = '';
+    courses.forEach(course => {
+        const opt = document.createElement('option');
+        opt.value = course._id;
+        opt.textContent = `${course.branch} - Year ${course.year} Sem ${course.semester}`;
+        select.appendChild(opt);
+    });
+    if (courses.length) fetchFeedbacks(courses[0]._id);
+}
+
+async function fetchFeedbacks(courseId) {
+    // Fetch course to get COs
+    const courseRes = await fetch(`/api/courses?courseId=${courseId}`);
+    const courses = await courseRes.json();
+    const course = Array.isArray(courses) ? courses[0] : courses;
+    // Fetch all feedbacks for this course
+    const res = await fetch(`/api/feedbacks?courseId=${courseId}`);
+    const feedbacks = await res.json();
+
+    // Prepare table headers
+    let headers = ['Roll No'];
+    if (course && course.outcomes && course.outcomes[0]) {
+        for (let i = 0; i < course.outcomes[0].length; i++) {
+            headers.push(`CO${i + 1}`);
+        }
+    }
+
+    // Prepare table rows
+    let rows = feedbacks.map(fb => {
+        let row = [fb.rollno || ''];
+        // Assuming feedback is [ [co1, co2, ...] ] for one subject
+        let coValues = (fb.feedback && fb.feedback[0]) ? fb.feedback[0] : [];
+        for (let i = 0; i < headers.length - 1; i++) {
+            let val = coValues[i] || '';
+            if (val === 'Excellent') row.push(3);
+            else if (val === 'Good') row.push(2);
+            else if (val === 'Average') row.push(1);
+            else row.push('');
+        }
+        return row;
+    });
+
+    // Build HTML table
+    let html = '<table border="1"><tr>' + headers.map(h => `<th>${h}</th>`).join('') + '</tr>';
+    rows.forEach(row => {
+        html += '<tr>' + row.map(cell => `<td>${cell}</td>`).join('') + '</tr>';
+    });
+    html += '</table>';
+    document.getElementById('feedbackTable').innerHTML = html;
+}
+
+document.getElementById('courseSelect').addEventListener('change', function() {
+    fetchFeedbacks(this.value);
+});
+
+fetchCourses();
+</script>
 </body>
 </html>
-
